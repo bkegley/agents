@@ -1,5 +1,9 @@
 import { useChat, type UseChatOptions } from "@ai-sdk/react";
-import { getToolName, isToolUIPart } from "ai";
+import {
+  getToolName,
+  isToolUIPart,
+  lastAssistantMessageIsCompleteWithApprovalResponses
+} from "ai";
 import type {
   ChatInit,
   ChatTransport,
@@ -67,6 +71,12 @@ type UseAgentChatOptions<
    * @default true
    */
   autoSendAfterAllConfirmationsResolved?: boolean;
+  /**
+   * Condition function to determine when to automatically send a message.
+   * Commonly used with lastAssistantMessageIsCompleteWithApprovalResponses
+   * to auto-send after all approval responses are complete.
+   */
+  sendAutomaticallyWhen?: (options: { messages: ChatMessage[] }) => boolean;
 };
 
 const requestCache = new Map<string, Promise<Message[]>>();
@@ -108,6 +118,7 @@ export function useAgentChat<
     tools,
     toolsRequiringConfirmation: manualToolsRequiringConfirmation,
     autoSendAfterAllConfirmationsResolved = true,
+    sendAutomaticallyWhen,
     ...rest
   } = options;
 
@@ -351,7 +362,8 @@ export function useAgentChat<
     ...rest,
     messages: initialMessages,
     transport: customTransport,
-    id: agent._pk
+    id: agent._pk,
+    sendAutomaticallyWhen
   });
 
   const processedToolCalls = useRef(new Set<string>());
@@ -367,11 +379,7 @@ export function useAgentChat<
 
     const pendingIds = new Set<string>();
     for (const part of lastMessage.parts ?? []) {
-      if (
-        isToolUIPart(part) &&
-        part.state === "input-available" &&
-        toolsRequiringConfirmation.includes(getToolName(part))
-      ) {
+      if (isToolUIPart(part) && part.state === "approval-requested") {
         pendingIds.add(part.toolCallId);
       }
     }
@@ -519,9 +527,46 @@ export function useAgentChat<
       }
     };
 
+  // Wrapper for addToolApprovalResponse that handles auto-sending
+  const addToolApprovalResponseAndSendMessage: typeof useChatHelpers.addToolApprovalResponse =
+    async (args) => {
+      const { id } = args;
+
+      await useChatHelpers.addToolApprovalResponse(args);
+
+      // If using sendAutomaticallyWhen, let the AI SDK handle it
+      if (sendAutomaticallyWhen) {
+        return;
+      }
+
+      if (!autoSendAfterAllConfirmationsResolved) {
+        // always send immediately
+        useChatHelpers.sendMessage();
+        return;
+      }
+
+      // Check if all approvals are complete
+      // After this approval response, check if there are any remaining approval-requested tools
+      const lastMessage =
+        useChatHelpers.messages[useChatHelpers.messages.length - 1];
+      if (!lastMessage || lastMessage.role !== "assistant") {
+        useChatHelpers.sendMessage();
+        return;
+      }
+
+      const hasRemainingApprovals = lastMessage.parts?.some(
+        (part) => isToolUIPart(part) && part.state === "approval-requested"
+      );
+
+      if (!hasRemainingApprovals) {
+        useChatHelpers.sendMessage();
+      }
+    };
+
   return {
     ...useChatHelpers,
     addToolResult: addToolResultAndSendMessage,
+    addToolApprovalResponse: addToolApprovalResponseAndSendMessage,
     clearHistory: () => {
       useChatHelpers.setMessages([]);
       agent.send(

@@ -387,11 +387,38 @@ export class AIChatAgent<Env = unknown, State = unknown> extends Agent<
               providerMetadata?: ProviderMetadata;
             }
           | {
+              state: "approval-requested";
+              input: unknown;
+              approval: {
+                id: string;
+                approved?: boolean;
+                reason?: string;
+              };
+            }
+          | {
+              state: "approval-responded";
+              input: unknown;
+              approval: {
+                id: string;
+                approved: boolean;
+                reason?: string;
+              };
+            }
+          | {
               state: "output-available";
               input: unknown;
               output: unknown;
               providerExecuted?: boolean;
               preliminary?: boolean;
+            }
+          | {
+              state: "output-denied";
+              input: unknown;
+              approval?: {
+                id: string;
+                approved: false;
+                reason?: string;
+              };
             }
           | {
               state: "output-error";
@@ -419,6 +446,7 @@ export class AIChatAgent<Env = unknown, State = unknown> extends Agent<
           anyPart.errorText = anyOptions.errorText;
           anyPart.rawInput = anyOptions.rawInput;
           anyPart.preliminary = anyOptions.preliminary;
+          anyPart.approval = anyOptions.approval;
 
           // once providerExecuted is set, it stays for streaming
           anyPart.providerExecuted =
@@ -442,6 +470,7 @@ export class AIChatAgent<Env = unknown, State = unknown> extends Agent<
             errorText: anyOptions.errorText,
             providerExecuted: anyOptions.providerExecuted,
             preliminary: anyOptions.preliminary,
+            approval: anyOptions.approval,
             ...(anyOptions.providerMetadata != null
               ? { callProviderMetadata: anyOptions.providerMetadata }
               : {})
@@ -701,6 +730,54 @@ export class AIChatAgent<Env = unknown, State = unknown> extends Agent<
                           providerMetadata: data.providerMetadata
                         });
                       }
+
+                      break;
+                    }
+
+                    case "tool-approval-request": {
+                      const toolInvocations =
+                        message.parts.filter(isToolUIPart);
+                      const toolInvocation = toolInvocations.find(
+                        (invocation) =>
+                          invocation.toolCallId === data.toolCallId
+                      );
+
+                      if (!toolInvocation) {
+                        console.warn(
+                          `Tool invocation not found for approval request: ${data.toolCallId}`
+                        );
+                        break;
+                      }
+
+                      // Update tool part to approval-requested state
+                      const anyPart = toolInvocation as Record<string, unknown>;
+                      anyPart.state = "approval-requested";
+                      anyPart.approval = {
+                        id: data.approvalId,
+                        approved: undefined,
+                        reason: undefined
+                      };
+
+                      break;
+                    }
+
+                    case "tool-output-denied": {
+                      const toolInvocations =
+                        message.parts.filter(isToolUIPart);
+                      const toolInvocation = toolInvocations.find(
+                        (invocation) =>
+                          invocation.toolCallId === data.toolCallId
+                      );
+
+                      if (!toolInvocation) {
+                        console.warn(
+                          `Tool invocation not found for denial: ${data.toolCallId}`
+                        );
+                        break;
+                      }
+
+                      const anyPart = toolInvocation as Record<string, unknown>;
+                      anyPart.state = "output-denied";
 
                       break;
                     }

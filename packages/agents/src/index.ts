@@ -284,6 +284,30 @@ export function getCurrentAgent<
 }
 
 /**
+ * Runs a function with agent context set in AsyncLocalStorage
+ * This allows code to use getCurrentAgent() even when called outside normal agent methods
+ */
+export function runWithAgentContext<T, A extends Agent<unknown, unknown>>(
+  agent: A,
+  fn: () => T | Promise<T>,
+  options?: {
+    connection?: Connection;
+    request?: Request;
+    email?: AgentEmail;
+  }
+): T | Promise<T> {
+  return agentContext.run(
+    {
+      agent,
+      connection: options?.connection,
+      request: options?.request,
+      email: options?.email
+    },
+    fn
+  );
+}
+
+/**
  * Wraps a method to run within the agent context, ensuring getCurrentAgent() works properly
  * @param agent The agent instance
  * @param method The method to wrap
